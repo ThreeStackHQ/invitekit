@@ -2,10 +2,15 @@ import {
   pgTable,
   uuid,
   text,
+  varchar,
   timestamp,
   pgEnum,
   jsonb,
+  boolean,
+  integer,
   index,
+  uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 
 // ── Enums ────────────────────────────────────────────────
@@ -30,16 +35,70 @@ export const subscriptionTierEnum = pgEnum("subscription_tier", [
   "pro",
 ]);
 
+export const subscriptionStatusEnum = pgEnum("subscription_status", [
+  "active",
+  "canceled",
+  "past_due",
+  "incomplete",
+]);
+
 // ── Users ────────────────────────────────────────────────
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
-  passwordHash: text("password_hash").notNull(),
+  passwordHash: text("password_hash"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// ── NextAuth: Accounts ───────────────────────────────────
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    provider: text("provider").notNull(),
+    providerAccountId: text("provider_account_id").notNull(),
+    refreshToken: text("refresh_token"),
+    accessToken: text("access_token"),
+    expiresAt: integer("expires_at"),
+    tokenType: text("token_type"),
+    scope: text("scope"),
+    idToken: text("id_token"),
+    sessionState: text("session_state"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.provider, table.providerAccountId] }),
+  ]
+);
+
+// ── NextAuth: Sessions ───────────────────────────────────
+
+export const sessions = pgTable("sessions", {
+  sessionToken: text("session_token").primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expires: timestamp("expires", { withTimezone: true }).notNull(),
+});
+
+// ── NextAuth: Verification Tokens ────────────────────────
+
+export const verificationTokens = pgTable(
+  "verification_tokens",
+  {
+    identifier: text("identifier").notNull(),
+    token: text("token").notNull(),
+    expires: timestamp("expires", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.identifier, table.token] }),
+  ]
+);
 
 // ── Workspaces ───────────────────────────────────────────
 
@@ -47,8 +106,10 @@ export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
+  ownerId: uuid("owner_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // ── Workspace Members ────────────────────────────────────
@@ -69,6 +130,7 @@ export const workspaceMembers = pgTable(
   (table) => [
     index("workspace_members_workspace_idx").on(table.workspaceId),
     index("workspace_members_user_idx").on(table.userId),
+    uniqueIndex("workspace_members_unique_idx").on(table.workspaceId, table.userId),
   ]
 );
 
@@ -81,11 +143,11 @@ export const apiKeys = pgTable(
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    name: text("name").notNull(),
-    keyPrefix: text("key_prefix").notNull(),
+    keyPrefix: varchar("key_prefix", { length: 8 }).notNull(),
     keyHash: text("key_hash").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    label: text("label").notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("api_keys_workspace_idx").on(table.workspaceId),
@@ -107,9 +169,11 @@ export const inviteRequests = pgTable(
     status: inviteStatusEnum("status").notNull().default("pending"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
-    acceptedByUserId: uuid("accepted_by_user_id").references(() => users.id),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    ipAddress: text("ip_address"),
+    inviterId: uuid("inviter_id").references(() => users.id),
+    inviterWorkspaceMemberId: uuid("inviter_workspace_member_id").references(
+      () => workspaceMembers.id
+    ),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
@@ -131,15 +195,15 @@ export const webhookEndpoints = pgTable(
     url: text("url").notNull(),
     secretHash: text("secret_hash").notNull(),
     events: jsonb("events").notNull().$type<string[]>(),
+    active: boolean("active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("webhook_endpoints_workspace_idx").on(table.workspaceId),
   ]
 );
 
-// ── Audit Logs ───────────────────────────────────────────
+// ── Audit Logs (append-only — NO UPDATE/DELETE) ──────────
 
 export const auditLogs = pgTable(
   "audit_logs",
@@ -170,9 +234,11 @@ export const subscriptions = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" })
       .unique(),
-    tier: subscriptionTierEnum("tier").notNull().default("free"),
     stripeCustomerId: text("stripe_customer_id"),
     stripeSubscriptionId: text("stripe_subscription_id"),
+    plan: subscriptionTierEnum("plan").notNull().default("free"),
+    status: subscriptionStatusEnum("status").notNull().default("active"),
+    periodEnd: timestamp("period_end", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },

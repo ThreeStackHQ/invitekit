@@ -1,6 +1,9 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { users } from "@invitekit/db";
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -14,22 +17,28 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           return null;
         }
 
-        // TODO: Replace with real DB lookup
         const email = credentials.email as string;
         const password = credentials.password as string;
 
-        // Placeholder — will be wired to packages/db
-        const hashedPassword = await bcrypt.hash("placeholder", 10);
-        const isValid = await bcrypt.compare(password, hashedPassword);
+        const rows = await db
+          .select()
+          .from(users)
+          .where(eq(users.email, email.toLowerCase()))
+          .limit(1);
 
+        if (rows.length === 0 || !rows[0].passwordHash) {
+          return null;
+        }
+
+        const isValid = await bcrypt.compare(password, rows[0].passwordHash);
         if (!isValid) {
           return null;
         }
 
         return {
-          id: "1",
-          email,
-          name: email.split("@")[0],
+          id: rows[0].id,
+          email: rows[0].email,
+          name: rows[0].name,
         };
       },
     }),
@@ -37,5 +46,19 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   session: { strategy: "jwt" },
   pages: {
     signIn: "/login",
+  },
+  callbacks: {
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      if (session.user && token.id) {
+        session.user.id = token.id as string;
+      }
+      return session;
+    },
   },
 });
