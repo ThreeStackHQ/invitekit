@@ -6,9 +6,15 @@ import { eq, and } from "drizzle-orm";
 import { Resend } from "resend";
 import { db } from "@/lib/db";
 import { authenticateApiKey, getWorkspace } from "@/lib/api-key-auth";
+import { escapeHtml } from "@/lib/escape";
 import { inviteRequests } from "@invitekit/db";
 
-const INVITE_SECRET = process.env.INVITE_SECRET || "dev-invite-secret";
+// SEC-009: no hardcoded fallback — INVITE_SECRET must be set (validated by env.ts at startup)
+function getInviteSecret(): string {
+  const secret = process.env.INVITE_SECRET;
+  if (!secret) throw new Error("INVITE_SECRET is not configured");
+  return secret;
+}
 
 export async function POST(
   req: NextRequest,
@@ -60,7 +66,7 @@ export async function POST(
       role: invite.role,
       nonce,
     },
-    INVITE_SECRET,
+    getInviteSecret(),
     { expiresIn: "48h" }
   );
 
@@ -75,14 +81,17 @@ export async function POST(
 
   if (process.env.RESEND_API_KEY) {
     const resend = new Resend(process.env.RESEND_API_KEY);
+    // SEC-012: escape user-controlled data before interpolating into HTML
+    const safeWorkspaceName = escapeHtml(workspace?.name ?? "a workspace");
+    const safeRole = escapeHtml(invite.role);
     await resend.emails.send({
       from: "InviteKit <invites@invitekit.dev>",
       to: invite.email,
-      subject: `Reminder: You've been invited to join ${workspace?.name ?? "a workspace"}`,
+      subject: `Reminder: You've been invited to join ${safeWorkspaceName}`,
       html: `
         <div style="font-family: sans-serif; max-width: 500px; margin: 0 auto;">
           <h2>Reminder: You're invited!</h2>
-          <p>You've been invited to join <strong>${workspace?.name ?? "a workspace"}</strong> as a <strong>${invite.role}</strong>.</p>
+          <p>You've been invited to join <strong>${safeWorkspaceName}</strong> as a <strong>${safeRole}</strong>.</p>
           <p><a href="${acceptUrl}" style="display: inline-block; background: #4f46e5; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none;">Accept Invitation</a></p>
           <p style="color: #6b7280; font-size: 14px;">This invitation expires in 48 hours.</p>
         </div>

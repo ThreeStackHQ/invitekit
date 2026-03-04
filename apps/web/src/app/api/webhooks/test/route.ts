@@ -4,6 +4,7 @@ import { eq, and } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db } from "@/lib/db";
 import { authenticateApiKey } from "@/lib/api-key-auth";
+import { decryptSecret } from "@/lib/webhooks";
 import { webhookEndpoints } from "@invitekit/db";
 
 const testWebhookSchema = z.object({
@@ -54,8 +55,10 @@ export async function POST(req: NextRequest) {
       timestamp: new Date().toISOString(),
     });
 
+    // SEC-008: decrypt the stored secret before using it for HMAC signing
+    const rawSecret = decryptSecret(endpoint.secretHash);
     const signature = crypto
-      .createHmac("sha256", endpoint.secretHash)
+      .createHmac("sha256", rawSecret)
       .update(testPayload)
       .digest("hex");
 

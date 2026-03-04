@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db } from "@/lib/db";
 import { authenticateApiKey } from "@/lib/api-key-auth";
+import { encryptSecret } from "@/lib/webhooks";
 import { webhookEndpoints } from "@invitekit/db";
 
 const WEBHOOK_EVENTS = [
@@ -40,12 +41,13 @@ export async function POST(req: NextRequest) {
 
     const secret = crypto.randomBytes(32).toString("hex");
 
+    // SEC-008: store the webhook secret encrypted at rest (AES-256-GCM via INVITE_SECRET key)
     const [endpoint] = await db
       .insert(webhookEndpoints)
       .values({
         workspaceId: apiKeyAuth.workspaceId,
         url: parsed.data.url,
-        secretHash: secret,
+        secretHash: encryptSecret(secret),
         events: parsed.data.events as string[],
         active: true,
       })

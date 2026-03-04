@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { z } from "zod/v4";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -36,14 +36,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // SEC-011: scope membership query to both workspaceId AND userId to prevent IDOR
     const membership = await db
       .select()
       .from(workspaceMembers)
-      .where(eq(workspaceMembers.workspaceId, parsed.data.workspaceId))
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, parsed.data.workspaceId),
+          eq(workspaceMembers.userId, session.user!.id)
+        )
+      )
       .limit(1);
 
-    const userMembership = membership.find((m) => m.userId === session.user!.id);
-    if (!userMembership || (userMembership.role !== "owner" && userMembership.role !== "admin")) {
+    if (
+      membership.length === 0 ||
+      (membership[0].role !== "owner" && membership[0].role !== "admin")
+    ) {
       return NextResponse.json(
         { status: "fail", message: "Forbidden" },
         { status: 403 }
