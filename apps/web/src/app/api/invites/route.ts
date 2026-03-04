@@ -11,7 +11,22 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { dispatchWebhookEvent } from "@/lib/webhooks";
 import { inviteRequests, auditLogs } from "@invitekit/db";
 
-const INVITE_SECRET = process.env.INVITE_SECRET || "dev-invite-secret";
+function getInviteSecret(): string {
+  const secret = process.env.INVITE_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("INVITE_SECRET must be set and at least 32 characters");
+  }
+  return secret;
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
 
 const PLAN_LIMITS: Record<string, number> = {
   free: 5,
@@ -101,7 +116,7 @@ export async function POST(req: NextRequest) {
         role: parsed.data.role,
         nonce,
       },
-      INVITE_SECRET,
+      getInviteSecret(),
       { expiresIn: "48h" }
     );
 
@@ -129,7 +144,7 @@ export async function POST(req: NextRequest) {
         html: `
           <div style="font-family: sans-serif; max-width: 500px; margin: 0 auto;">
             <h2>You're invited!</h2>
-            <p>You've been invited to join <strong>${workspace?.name ?? "a workspace"}</strong> as a <strong>${parsed.data.role}</strong>.</p>
+            <p>You've been invited to join <strong>${escapeHtml(workspace?.name ?? "a workspace")}</strong> as a <strong>${escapeHtml(parsed.data.role)}</strong>.</p>
             <p><a href="${acceptUrl}" style="display: inline-block; background: #4f46e5; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none;">Accept Invitation</a></p>
             <p style="color: #6b7280; font-size: 14px;">This invitation expires in 48 hours.</p>
           </div>

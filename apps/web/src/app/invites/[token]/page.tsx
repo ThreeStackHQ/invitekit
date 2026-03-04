@@ -12,7 +12,11 @@ import {
   auditLogs,
 } from "@invitekit/db";
 
-const INVITE_SECRET = process.env.INVITE_SECRET || "dev-invite-secret";
+function getInviteSecret(): string {
+  const secret = process.env.INVITE_SECRET;
+  if (!secret) throw new Error("INVITE_SECRET is required");
+  return secret;
+}
 
 interface InvitePayload {
   email: string;
@@ -30,7 +34,7 @@ export default async function AcceptInvitePage({
 
   let payload: InvitePayload;
   try {
-    payload = jwt.verify(token, INVITE_SECRET) as InvitePayload;
+    payload = jwt.verify(token, getInviteSecret()) as InvitePayload;
   } catch {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-50">
@@ -42,6 +46,7 @@ export default async function AcceptInvitePage({
     );
   }
 
+  // Fetch invite — check status and expiry
   const pendingInvites = await db
     .select()
     .from(inviteRequests)
@@ -83,6 +88,7 @@ export default async function AcceptInvitePage({
     );
   }
 
+  // Verify bcrypt nonce
   const isNonceValid = await bcrypt.compare(payload.nonce, invite.tokenHash);
   if (!isNonceValid) {
     return (
@@ -95,15 +101,33 @@ export default async function AcceptInvitePage({
     );
   }
 
-  // Mark token as used IMMEDIATELY (single-use)
-  await db
+  // Atomically claim the invite — only succeeds if status is STILL pending (SEC-001: race condition prevention)
+  const claimed = await db
     .update(inviteRequests)
     .set({
       status: "accepted",
       acceptedAt: new Date(),
       tokenHash: "used:" + crypto.randomBytes(16).toString("hex"),
     })
-    .where(eq(inviteRequests.id, invite.id));
+    .where(
+      and(
+        eq(inviteRequests.id, invite.id),
+        eq(inviteRequests.status, "pending") // Atomic guard: prevents concurrent double-accept
+      )
+    )
+    .returning();
+
+  if (claimed.length === 0) {
+    // Another concurrent request already claimed this invite
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-50">
+        <div className="rounded-lg bg-white p-8 shadow-md text-center max-w-md">
+          <h1 className="text-2xl font-bold text-yellow-600 mb-2">Invite Already Used</h1>
+          <p className="text-gray-600">This invitation has already been accepted.</p>
+        </div>
+      </div>
+    );
+  }
 
   // Upsert user
   const existingUsers = await db

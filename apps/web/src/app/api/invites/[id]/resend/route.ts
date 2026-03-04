@@ -8,7 +8,13 @@ import { db } from "@/lib/db";
 import { authenticateApiKey, getWorkspace } from "@/lib/api-key-auth";
 import { inviteRequests } from "@invitekit/db";
 
-const INVITE_SECRET = process.env.INVITE_SECRET || "dev-invite-secret";
+function getInviteSecret(): string {
+  const secret = process.env.INVITE_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("INVITE_SECRET must be set and at least 32 characters");
+  }
+  return secret;
+}
 
 export async function POST(
   req: NextRequest,
@@ -60,7 +66,7 @@ export async function POST(
       role: invite.role,
       nonce,
     },
-    INVITE_SECRET,
+    getInviteSecret(),
     { expiresIn: "48h" }
   );
 
